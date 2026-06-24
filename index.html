@@ -479,6 +479,14 @@ service cloud.firestore {
       <div class="card-title">消費税率内訳</div>
       <div id="tax-breakdown"></div>
     </div>
+    <div class="card">
+      <div class="card-title">売上集計表</div>
+      <div id="sales-summary-table"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">日別売上一覧</div>
+      <div id="daily-summary-list"></div>
+    </div>
   </div>
 
   <!-- スタッフ -->
@@ -1720,6 +1728,173 @@ function renderMonthly() {
           </div></div>
         </div>`;
       }).join('');
+
+  // 売上集計表（金種別・税種別）
+  if (document.getElementById('sales-summary-table')) {
+    const payCountMap = {};
+    paymentMethods.forEach(p => { payCountMap[p] = 0; });
+    mR.forEach(r => { const k = r.payment || '現金'; payCountMap[k] = (payCountMap[k] || 0) + 1; });
+    const grandTotal = mR.reduce((s, r) => s + (r.amount || 0), 0);
+    const grandCount = mR.length;
+
+    const tblStyle = 'width:100%;border-collapse:collapse;font-size:13px;';
+    const thStyle  = 'background:var(--accent-light);color:var(--accent);padding:6px 8px;text-align:left;border-bottom:2px solid var(--accent);';
+    const tdStyle  = 'padding:6px 8px;border-bottom:1px solid var(--border);';
+    const tdRight  = tdStyle + 'text-align:right;font-family:"DM Mono",monospace;';
+    const trFoot   = 'background:var(--accent-light);font-weight:600;';
+
+    let payRows = paymentMethods.map(p => {
+      const v = payTotals[p] || 0;
+      const c = payCountMap[p] || 0;
+      return `<tr><td style="${tdStyle}">${payIcons[p]} ${p}</td><td style="${tdRight}">${c}件</td><td style="${tdRight}">${fmt(v)}</td></tr>`;
+    }).join('');
+    payRows += `<tr style="${trFoot}"><td style="${tdStyle}">合計</td><td style="${tdRight}">${grandCount}件</td><td style="${tdRight}">${fmt(grandTotal)}</td></tr>`;
+
+    const taxTotals2 = {};
+    const taxCounts2 = {};
+    mR.forEach(r => {
+      if (r.items && r.items.length) {
+        const counted = new Set();
+        r.items.forEach(it => {
+          const rate = (typeof it.taxRate === 'number') ? it.taxRate : (typeof r.tax === 'number' ? r.tax : 10);
+          if (!taxTotals2[rate]) { taxTotals2[rate] = 0; taxCounts2[rate] = 0; }
+          taxTotals2[rate] += it.price || 0;
+          if (!counted.has(rate)) { taxCounts2[rate]++; counted.add(rate); }
+        });
+      } else {
+        const rate = (typeof r.tax === 'number' && r.tax !== null) ? r.tax : 10;
+        if (!taxTotals2[rate]) { taxTotals2[rate] = 0; taxCounts2[rate] = 0; }
+        taxTotals2[rate] += r.amount || 0;
+        taxCounts2[rate]++;
+      }
+    });
+    const ratesSorted2 = Object.keys(taxTotals2).map(Number).sort((a, b) => b - a);
+    let taxRows = ratesSorted2.map(rate => {
+      const inc = taxTotals2[rate];
+      const taxAmt = rate > 0 ? Math.round(inc - inc / (1 + rate / 100)) : 0;
+      const exc = inc - taxAmt;
+      const lbl = rate === 8 ? '軽減税率 8%' : (rate === 0 ? '非課税 0%' : `標準税率 ${rate}%`);
+      return `<tr><td style="${tdStyle}">${lbl}</td><td style="${tdRight}">${taxCounts2[rate]}件</td><td style="${tdRight}">${fmt(inc)}</td><td style="${tdRight}">${fmt(taxAmt)}</td><td style="${tdRight}">${fmt(exc)}</td></tr>`;
+    }).join('');
+    const grandTaxAmt = ratesSorted2.reduce((s, r) => s + (r > 0 ? Math.round(taxTotals2[r] - taxTotals2[r] / (1 + r / 100)) : 0), 0);
+    taxRows += `<tr style="${trFoot}"><td style="${tdStyle}">合計</td><td style="${tdRight}">${grandCount}件</td><td style="${tdRight}">${fmt(grandTotal)}</td><td style="${tdRight}">${fmt(grandTaxAmt)}</td><td style="${tdRight}">${fmt(grandTotal - grandTaxAmt)}</td></tr>`;
+
+    document.getElementById('sales-summary-table').innerHTML = mR.length === 0
+      ? '<div class="empty-msg">データがありません</div>'
+      : `<div style="margin-bottom:14px;">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;font-weight:600;">金種別集計</div>
+          <table style="${tblStyle}">
+            <thead><tr>
+              <th style="${thStyle}">支払方法</th>
+              <th style="${thStyle}text-align:right;">件数</th>
+              <th style="${thStyle}text-align:right;">金額（税込）</th>
+            </tr></thead>
+            <tbody>${payRows}</tbody>
+          </table>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;font-weight:600;">税種別集計</div>
+          <table style="${tblStyle}">
+            <thead><tr>
+              <th style="${thStyle}">税区分</th>
+              <th style="${thStyle}text-align:right;">件数</th>
+              <th style="${thStyle}text-align:right;">税込金額</th>
+              <th style="${thStyle}text-align:right;">消費税額</th>
+              <th style="${thStyle}text-align:right;">税抜金額</th>
+            </tr></thead>
+            <tbody>${taxRows}</tbody>
+          </table>
+        </div>`;
+  }
+
+  // 日別売上一覧（金種別・税率別）
+  const allPayMethods2 = ['現金', 'クレジットカード', 'PayPay・電子マネー', 'BASEつむぎ', 'BASEちきゅらば'];
+  const payIcons2 = { '現金': '💴', 'クレジットカード': '💳', 'PayPay・電子マネー': '📱', 'BASEつむぎ': '🛍', 'BASEちきゅらば': '🛍' };
+  const payDayData = {};
+  allPayMethods2.forEach(p => { payDayData[p] = {}; });
+  mR.forEach(r => {
+    if (!r.date) return;
+    const pay = r.payment || '現金';
+    if (!payDayData[pay]) payDayData[pay] = {};
+    if (!payDayData[pay][r.date]) payDayData[pay][r.date] = { count: 0, tax10: 0, tax8: 0, tax0: 0, total: 0 };
+    const d = payDayData[pay][r.date];
+    d.count++;
+    d.total += r.amount || 0;
+    if (r.items && r.items.length) {
+      r.items.forEach(it => {
+        const rate = typeof it.taxRate === 'number' ? it.taxRate : (typeof r.tax === 'number' ? r.tax : 10);
+        if (rate === 8) d.tax8 += it.price || 0;
+        else if (rate === 0) d.tax0 += it.price || 0;
+        else d.tax10 += it.price || 0;
+      });
+    } else {
+      const rate = typeof r.tax === 'number' && r.tax !== null ? r.tax : 10;
+      if (rate === 8) d.tax8 += r.amount || 0;
+      else if (rate === 0) d.tax0 += r.amount || 0;
+      else d.tax10 += r.amount || 0;
+    }
+  });
+
+  const tS2  = 'width:100%;border-collapse:collapse;font-size:12px;';
+  const tH2  = 'background:var(--accent-light);color:var(--accent);padding:5px 8px;text-align:right;border-bottom:2px solid var(--accent);font-weight:600;white-space:nowrap;';
+  const tHL2 = tH2.replace('text-align:right;', 'text-align:left;');
+  const tD2  = 'padding:5px 8px;border-bottom:1px solid var(--border);text-align:right;font-family:"DM Mono",monospace;font-size:12px;white-space:nowrap;';
+  const tDL2 = 'padding:5px 8px;border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap;';
+  const tF2  = 'background:var(--accent-light);font-weight:600;';
+
+  let dailyHtml = '';
+  allPayMethods2.forEach(pay => {
+    const dayData = payDayData[pay];
+    const days = Object.keys(dayData).sort();
+    if (days.length === 0) return;
+    const sumCount = days.reduce((s, d) => s + dayData[d].count, 0);
+    const sum10    = days.reduce((s, d) => s + dayData[d].tax10,  0);
+    const sum8     = days.reduce((s, d) => s + dayData[d].tax8,   0);
+    const sum0     = days.reduce((s, d) => s + dayData[d].tax0,   0);
+    const sumTotal = days.reduce((s, d) => s + dayData[d].total,  0);
+    const has0     = sum0 > 0;
+    const rows2 = days.map(d => {
+      const dt = new Date(d);
+      const wd = ['日','月','火','水','木','金','土'][dt.getDay()];
+      const wc = dt.getDay() === 0 ? 'color:#e17055;' : (dt.getDay() === 6 ? 'color:#0984e3;' : '');
+      return `<tr>
+        <td style="${tDL2}${wc}font-weight:500;">${parseInt(d.slice(5,7))}/${parseInt(d.slice(8,10))}（${wd}）</td>
+        <td style="${tD2}">${dayData[d].count}件</td>
+        <td style="${tD2}">${dayData[d].tax10 > 0 ? fmt(dayData[d].tax10) : '-'}</td>
+        <td style="${tD2}">${dayData[d].tax8  > 0 ? fmt(dayData[d].tax8)  : '-'}</td>
+        ${has0 ? `<td style="${tD2}">${dayData[d].tax0 > 0 ? fmt(dayData[d].tax0) : '-'}</td>` : ''}
+        <td style="${tD2}font-weight:600;">${fmt(dayData[d].total)}</td>
+      </tr>`;
+    }).join('');
+    dailyHtml += `<div style="margin-bottom:22px;">
+      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px;">${payIcons2[pay] || '💰'} ${pay}</div>
+      <div style="overflow-x:auto;">
+      <table style="${tS2}">
+        <thead><tr>
+          <th style="${tHL2}">日付</th>
+          <th style="${tH2}">件数</th>
+          <th style="${tH2}">10%（税込）</th>
+          <th style="${tH2}">8%（税込）</th>
+          ${has0 ? `<th style="${tH2}">非課税</th>` : ''}
+          <th style="${tH2}">合計</th>
+        </tr></thead>
+        <tbody>${rows2}</tbody>
+        <tfoot><tr style="${tF2}">
+          <td style="${tDL2}">合計（${days.length}日）</td>
+          <td style="${tD2}">${sumCount}件</td>
+          <td style="${tD2}">${sum10 > 0 ? fmt(sum10) : '-'}</td>
+          <td style="${tD2}">${sum8  > 0 ? fmt(sum8)  : '-'}</td>
+          ${has0 ? `<td style="${tD2}">${fmt(sum0)}</td>` : ''}
+          <td style="${tD2}font-weight:600;">${fmt(sumTotal)}</td>
+        </tr></tfoot>
+      </table>
+      </div>
+    </div>`;
+  });
+
+  document.getElementById('daily-summary-list').innerHTML = mR.length === 0
+    ? '<div class="empty-msg">データがありません</div>'
+    : (dailyHtml || '<div class="empty-msg">データがありません</div>');
 }
 
 // ============================================================
