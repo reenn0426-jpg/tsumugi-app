@@ -182,6 +182,19 @@
   .petty-entry-amount { font-family: 'DM Mono', monospace; font-size: 14px; flex-shrink: 0; }
   .petty-entry-amount.in { color: var(--green); }
   .petty-entry-amount.out { color: var(--accent); }
+  .stock-item { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border); gap: 10px; }
+  .stock-item:last-child { border-bottom: none; }
+  .stock-name { font-size: 14px; }
+  .stock-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .stock-qty { font-family: 'DM Mono', monospace; font-size: 26px; color: var(--green); text-align: right; }
+  .stock-qty.low { color: #c0392b; }
+  .stock-qty small { font-size: 12px; color: var(--muted); margin-left: 2px; }
+  .stock-type-btns { display: flex; gap: 6px; margin-bottom: 14px; }
+  .stock-type-btn { flex: 1; padding: 10px 4px; border: 2px solid var(--border); border-radius: 8px; background: var(--bg); font-family: 'Noto Serif JP', serif; font-size: 13px; cursor: pointer; color: var(--muted); }
+  .stock-type-btn.active { border-color: var(--green); background: var(--green-light); color: var(--green); font-weight: 600; }
+  .stock-link-row { padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .stock-link-row:last-child { border-bottom: none; }
+  .stock-link-row select, .stock-link-row input { padding: 6px 8px; font-size: 13px; }
   .petty-entry-delete { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px; padding: 4px; }
 </style>
 </head>
@@ -287,6 +300,7 @@ service cloud.firestore {
   <button class="tab" onclick="showTab('staff',this)">スタッフ</button>
   <button class="tab" onclick="showTab('backup',this)">バックアップ</button>
   <button class="tab" onclick="showTab('petty',this)">小口現金</button>
+  <button class="tab" onclick="showTab('stock',this)">在庫</button>
 </div>
 
 <main>
@@ -322,6 +336,7 @@ service cloud.firestore {
         <label>詳細 / 商品名</label>
         <select id="inp-menu-sub" onchange="applyMenuPrice('inp')"></select>
       </div>
+      <div id="inp-stock-note" style="display:none;font-size:11px;color:var(--green);margin-top:-8px;margin-bottom:12px;"></div>
       <!-- 商品追加ボタン（商品カテゴリ選択時のみ表示） -->
       <div id="inp-product-add-area" style="display:none;margin-bottom:14px;">
         <button type="button" class="btn outline" style="font-size:12px;padding:8px;" onclick="openProductModal()">＋ 新しい商品を登録する</button>
@@ -331,7 +346,7 @@ service cloud.firestore {
         <label>個数</label>
         <div style="display:flex;align-items:center;gap:10px;">
           <button type="button" onclick="changeQty(-1)" style="width:40px;height:40px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:20px;cursor:pointer;color:var(--text);">−</button>
-          <input type="number" id="inp-qty" value="1" min="1" style="text-align:center;font-size:18px;font-family:'DM Mono',monospace;" oninput="updateAmountByQty()">
+          <input type="number" id="inp-qty" value="1" min="1" style="text-align:center;font-size:18px;font-family:'DM Mono',monospace;" oninput="updateAmountByQty();updateStockNote()">
           <button type="button" onclick="changeQty(1)" style="width:40px;height:40px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:20px;cursor:pointer;color:var(--text);">＋</button>
         </div>
       </div>
@@ -573,6 +588,64 @@ service cloud.firestore {
 
   </div>
 
+
+  <!-- 在庫 -->
+  <div class="section" id="sec-stock">
+
+    <!-- 現在の在庫 -->
+    <div class="card">
+      <div class="card-title">いまの在庫</div>
+      <div id="stock-summary"><div class="empty-msg">在庫品目がまだありません。下の「在庫品目を追加」から登録してください</div></div>
+    </div>
+
+    <!-- 在庫を記録 -->
+    <div class="card">
+      <div class="card-title">在庫を記録</div>
+      <div class="stock-type-btns">
+        <button class="stock-type-btn active" id="stock-btn-make" onclick="setStockType('make')">＋ 仕込み</button>
+        <button class="stock-type-btn" id="stock-btn-out" onclick="setStockType('out')">− 減らす</button>
+        <button class="stock-type-btn" id="stock-btn-adjust" onclick="setStockType('adjust')">＝ 棚卸し</button>
+      </div>
+      <div id="stock-type-help" style="font-size:11px;color:var(--muted);margin:-6px 0 12px;">作ってパックした個数を入れてください</div>
+      <div class="form-group"><label>品目</label><select id="stock-item-sel"></select></div>
+      <div class="form-group"><label>日付</label><input type="date" id="stock-date"></div>
+      <div class="form-group"><label id="stock-qty-label">個数</label><input type="number" id="stock-qty" placeholder="例：30" min="0"></div>
+      <div class="form-group"><label>メモ（任意）</label><input type="text" id="stock-memo" placeholder="例：骨スープ仕込み、試食で使用 など"></div>
+      <button class="btn green" id="btn-stock-save" onclick="addStockLog()">記録する</button>
+      <div style="font-size:10px;color:var(--muted);margin-top:8px;">※ 売れた分は、売上記録で会計すると自動で減ります</div>
+    </div>
+
+    <!-- 履歴 -->
+    <div class="card">
+      <div class="month-nav" style="margin-bottom:12px;">
+        <button onclick="changeStockMonth(-1)">‹</button>
+        <span id="stock-month-label"></span>
+        <button onclick="changeStockMonth(1)">›</button>
+      </div>
+      <div id="stock-log-list"><div class="empty-msg">この月の記録はありません</div></div>
+    </div>
+
+    <!-- 商品との連動 -->
+    <div class="card">
+      <div class="card-title">商品との連動</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:10px;">商品が1つ売れたとき、在庫を何個減らすかを決めます（例：8個入りセット → 8、バラ売り → 1）</div>
+      <div id="stock-link-list"><div class="empty-msg">商品がまだ登録されていません</div></div>
+    </div>
+
+    <!-- 在庫品目を追加 -->
+    <div class="card">
+      <div class="card-title">在庫品目を追加</div>
+      <div class="form-group"><label>品目名</label><input type="text" id="new-stock-name" placeholder="例：骨スープ"></div>
+      <div style="display:flex;gap:10px;">
+        <div class="form-group" style="flex:1;"><label>1箱の個数</label><input type="number" id="new-stock-pack" value="8" min="1"></div>
+        <div class="form-group" style="flex:1;"><label>この個数以下でお知らせ</label><input type="number" id="new-stock-alert" value="8" min="0"></div>
+      </div>
+      <button class="btn outline" onclick="addStockItem()">＋ 品目を追加</button>
+      <div id="stock-item-manage" style="margin-top:12px;"></div>
+    </div>
+
+  </div>
+
 </main>
 
 <!-- 予約詳細モーダル -->
@@ -617,6 +690,15 @@ service cloud.firestore {
     <div class="form-group" style="margin-bottom:10px;">
       <label>価格（税込・円）</label>
       <input id="new-product-price" type="number" placeholder="例：2200" min="0">
+    </div>
+    <div class="form-group" style="margin-bottom:10px;">
+      <label>在庫と連動（任意）</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select id="new-product-stock" style="flex:1;"></select>
+        <span style="font-size:12px;color:var(--muted);white-space:nowrap;">1つで −</span>
+        <input id="new-product-stock-per" type="number" value="1" min="1" style="width:64px;text-align:center;">
+        <span style="font-size:12px;color:var(--muted);">個</span>
+      </div>
     </div>
     <button class="btn" onclick="addProduct()" style="margin-bottom:16px;">＋ この商品を登録</button>
     <div style="font-size:11px;letter-spacing:0.08em;color:var(--muted);margin-bottom:8px;">登録済み商品</div>
@@ -741,7 +823,7 @@ function updateSubMenu(prefix, fillPrice) {
     }
   }
 
-  if (!cat || !menuData[cat]) { subGroup.style.display = 'none'; return; }
+  if (!cat || !menuData[cat]) { subGroup.style.display = 'none'; updateStockNote(); return; }
   const items = menuData[cat];
 
   if (items.length === 0) {
@@ -758,6 +840,7 @@ function updateSubMenu(prefix, fillPrice) {
   if ((fillPrice === 'true' || fillPrice === true) && items[0] && items[0].price) {
     if (prefix === 'inp') document.getElementById('inp-amount').value = items[0].price;
   }
+  if (prefix === 'inp') updateStockNote();
 }
 
 function applyMenuPrice(prefix) {
@@ -772,12 +855,17 @@ function applyMenuPrice(prefix) {
     const qtyGroup = document.getElementById('inp-qty-group');
     if (qtyGroup && qtyGroup.style.display !== 'none') updateAmountByQty();
   }
+  if (prefix === 'inp') updateStockNote();
 }
 
 // ============================================================
 // グローバル変数
 // ============================================================
-let db, recordsCol, resvsCol, productsCol, pettyCashCol;
+let db, recordsCol, resvsCol, productsCol, pettyCashCol, stockItemsCol, stockLogsCol;
+let stockItems = [];
+let stockLogs  = [];
+let stockType  = 'make'; // 'make' | 'out' | 'adjust'
+let stockMonth = new Date();
 let records  = [];
 let resvs    = [];
 let pettyCash = [];
@@ -835,6 +923,8 @@ function initFirebase(config) {
     resvsCol    = db.collection('resvs');
     productsCol = db.collection('products');
     pettyCashCol = db.collection('pettyCash');
+    stockItemsCol = db.collection('stockItems');
+    stockLogsCol  = db.collection('stockLogs');
 
     setSyncStatus('connecting');
 
@@ -855,13 +945,33 @@ function initFirebase(config) {
     productsCol.orderBy('timestamp', 'asc').onSnapshot(
       (snapshot) => {
         const prods = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-        menuData['商品'] = prods.map(p => ({ name: p.name, price: p.price, id: p.id }));
+        menuData['商品'] = prods.map(p => ({ name: p.name, price: p.price, id: p.id, stockItemId: p.stockItemId || '', stockPer: p.stockPer || 1 }));
+        if (currentTab === 'stock') renderStock();
         renderProductList();
         // 現在商品カテゴリを選択中なら価格ごと再描画
         const cat = document.getElementById('inp-menu-cat');
         if (cat && cat.value === '商品') updateSubMenu('inp', 'true');
       },
       (err) => { console.error('products sync error:', err); }
+    );
+
+    // ── 在庫品目・在庫記録のリアルタイム同期 ──
+    stockItemsCol.orderBy('timestamp', 'asc').onSnapshot(
+      (snapshot) => {
+        stockItems = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+        renderStockSelects();
+        if (currentTab === 'stock') renderStock();
+        updateStockNote();
+      },
+      (err) => { console.error('stockItems sync error:', err); }
+    );
+    stockLogsCol.orderBy('timestamp', 'asc').onSnapshot(
+      (snapshot) => {
+        stockLogs = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+        if (currentTab === 'stock') renderStock();
+        updateStockNote();
+      },
+      (err) => { console.error('stockLogs sync error:', err); }
     );
 
     // ── 小口現金のリアルタイム同期 ──
@@ -904,6 +1014,7 @@ function refreshCurrentView() {
   if (currentTab === 'monthly') renderMonthly();
   if (currentTab === 'staff')   renderStaff();
   if (currentTab === 'petty')   renderPettyCash();
+  if (currentTab === 'stock')   renderStock();
 }
 
 // ============================================================
@@ -944,6 +1055,7 @@ window.onload = function() {
     today.toLocaleDateString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
   document.getElementById('inp-date').value  = toDateStr(today);
   document.getElementById('petty-date').value = toDateStr(today);
+  document.getElementById('stock-date').value = toDateStr(today);
   renderMonthLabel();
   renderStaffMonthLabel();
   renderPettyMonthLabel();
@@ -986,6 +1098,7 @@ function showTab(name, el) {
   if (name === 'staff')   renderStaff();
   if (name === 'backup')  initBackupYears();
   if (name === 'petty')   { renderPettyMonthLabel(); renderPettyCash(); }
+  if (name === 'stock')   renderStock();
 }
 
 // ============================================================
@@ -1011,6 +1124,7 @@ function changeQty(delta) {
   const v  = Math.max(1, (parseInt(el.value) || 1) + delta);
   el.value = v;
   updateAmountByQty();
+  updateStockNote();
 }
 
 // 個数変更 → 金額を更新
@@ -1053,7 +1167,19 @@ function addToCart() {
     ? (parseInt(document.getElementById('inp-qty').value) || 1) : 1;
   const menu = qty > 1 ? `${baseMenu}（${qty}個）` : baseMenu;
   const taxRate = clampTaxRate(document.getElementById('inp-tax-rate').value);
-  cart.push({ menu, price: amount, taxRate });
+  const cartItem = { menu, price: amount, taxRate };
+  if (menuCat === '商品') {
+    const prod = findProductByName(menuSub);
+    if (prod) {
+      cartItem.productId = prod.id;
+      cartItem.qty = qty;
+      if (prod.stockItemId) {
+        cartItem.stockItemId = prod.stockItemId;
+        cartItem.stockPer = prod.stockPer || 1;
+      }
+    }
+  }
+  cart.push(cartItem);
   renderCart();
 
   // フォームリセット（税率は次回も前回の値を流用したほうが便利なのでリセットしない）
@@ -1067,6 +1193,7 @@ function addToCart() {
   document.getElementById('inp-amount').value = '';
   document.getElementById('inp-amount').dataset.unitPrice = '';
   document.getElementById('inp-unit-price-note').style.display = 'none';
+  updateStockNote();
   showToast('追加しました ✓');
 }
 
@@ -1181,11 +1308,31 @@ async function checkout() {
   if (!recordsCol) { alert('Firebase に接続されていません'); return; }
 
   // カートの内容を読み取る（price/taxRate はカート内の現在値を使用）
-  const cartItems = cart.map(item => ({
-    menu: item.menu,
-    price: item.price,
-    taxRate: (typeof item.taxRate === 'number') ? item.taxRate : 10
-  }));
+  const cartItems = cart.map(item => {
+    const it = {
+      menu: item.menu,
+      price: item.price,
+      taxRate: (typeof item.taxRate === 'number') ? item.taxRate : 10
+    };
+    if (item.productId)   { it.productId = item.productId; it.qty = item.qty || 1; }
+    if (item.stockItemId) { it.stockItemId = item.stockItemId; it.stockPer = item.stockPer || 1; }
+    return it;
+  });
+
+  // 在庫の減る数を品目ごとに集計
+  const stockUse = {};
+  cartItems.forEach(it => {
+    if (!it.stockItemId) return;
+    stockUse[it.stockItemId] = (stockUse[it.stockItemId] || 0) + (it.qty || 1) * (it.stockPer || 1);
+  });
+  const shortages = Object.keys(stockUse).filter(id => getStockQty(id) - stockUse[id] < 0);
+  if (shortages.length) {
+    const msg = shortages.map(id => {
+      const si = stockItems.find(s => s.id === id);
+      return `${si ? si.name : '在庫'}：残り${getStockQty(id)}個 → ${stockUse[id]}個使います`;
+    }).join('\n');
+    if (!confirm('在庫が足りません。\n' + msg + '\n\nこのまま会計しますか？（在庫はマイナスになります）')) return;
+  }
 
   const amount = cartItems.reduce((s, item) => s + item.price, 0);
   const menu   = cartItems.map(item => item.menu).join(' ＋ ');
@@ -1199,9 +1346,19 @@ async function checkout() {
   btn.textContent = '記録中...';
 
   try {
-    await recordsCol.add({
-      date, staff, menu, items: cartItems, amount, tax, payment, client, nextResv, timestamp: Date.now()
+    const now = Date.now();
+    const recRef = recordsCol.doc();
+    const batch = db.batch();
+    batch.set(recRef, {
+      date, staff, menu, items: cartItems, amount, tax, payment, client, nextResv, timestamp: now
     });
+    Object.keys(stockUse).forEach(itemId => {
+      batch.set(stockLogsCol.doc(), {
+        itemId, change: -stockUse[itemId], type: 'sale', date,
+        memo: menu + (client ? '（' + client + '）' : ''), recordId: recRef.id, timestamp: now
+      });
+    });
+    await batch.commit();
     cart = [];
     renderCart();
     document.getElementById('inp-client').value = '';
@@ -1222,6 +1379,8 @@ async function checkout() {
 function openProductModal() {
   document.getElementById('new-product-name').value = '';
   document.getElementById('new-product-price').value = '';
+  document.getElementById('new-product-stock').value = '';
+  document.getElementById('new-product-stock-per').value = 1;
   document.getElementById('product-modal-bg').classList.add('open');
 }
 function closeProductModal() {
@@ -1238,7 +1397,11 @@ async function addProduct() {
   if (!price || price <= 0) { alert('価格を入力してください'); return; }
   if (!productsCol) { alert('Firebase に接続されていません'); return; }
   try {
-    await productsCol.add({ name, price, timestamp: Date.now() });
+    const stockItemId = document.getElementById('new-product-stock').value;
+    const stockPer = Math.max(1, parseInt(document.getElementById('new-product-stock-per').value) || 1);
+    const data = { name, price, timestamp: Date.now() };
+    if (stockItemId) { data.stockItemId = stockItemId; data.stockPer = stockPer; }
+    await productsCol.add(data);
     document.getElementById('new-product-name').value = '';
     document.getElementById('new-product-price').value = '';
     showToast('商品を登録しました ✓');
@@ -1268,7 +1431,7 @@ function renderProductList() {
   }
   el.innerHTML = prods.map(p => `
     <div class="product-item">
-      <span style="flex:1;">${p.name}</span>
+      <span style="flex:1;">${p.name}${p.stockItemId ? `<br><span style="font-size:10px;color:var(--green);">在庫連動：${stockItemName(p.stockItemId)} −${p.stockPer}個</span>` : ''}</span>
       <span style="font-family:'DM Mono',monospace;color:var(--accent);">${fmt(p.price)}</span>
       <button class="product-delete" onclick="deleteProduct('${p.id}')">×</button>
     </div>`).join('');
@@ -1280,8 +1443,12 @@ async function deleteRecord(id) {
   records = records.filter(r => r.id !== id);
   renderTodayList();
   try {
-    await recordsCol.doc(id).delete();
-    showToast('削除しました');
+    const logSnap = await stockLogsCol.where('recordId', '==', id).get();
+    const batch = db.batch();
+    batch.delete(recordsCol.doc(id));
+    logSnap.forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+    showToast(logSnap.size ? '削除しました（在庫も戻しました）' : '削除しました');
   } catch(e) {
     showToast('削除に失敗しました');
     console.error(e);
@@ -2098,6 +2265,266 @@ async function deletePettyCash(id) {
   } catch(e) {
     showToast('削除に失敗しました');
   }
+}
+
+// ============================================================
+// 在庫管理
+// ============================================================
+function getStockQty(itemId) {
+  return stockLogs.filter(l => l.itemId === itemId).reduce((s, l) => s + (l.change || 0), 0);
+}
+function stockItemName(itemId) {
+  const si = stockItems.find(s => s.id === itemId);
+  return si ? si.name : '（削除済み）';
+}
+function findProductByName(name) {
+  return (menuData['商品'] || []).find(p => p.name === name);
+}
+function packText(qty, pack) {
+  if (!pack || pack <= 1 || qty <= 0) return '';
+  const boxes = Math.floor(qty / pack), rest = qty % pack;
+  return `${boxes}箱${rest ? '＋' + rest + '個' : ''}分`;
+}
+
+// 売上記録画面：選んだ商品の在庫を表示
+function updateStockNote() {
+  const el = document.getElementById('inp-stock-note');
+  if (!el) return;
+  const cat = document.getElementById('inp-menu-cat').value;
+  const sub = document.getElementById('inp-menu-sub') && document.getElementById('inp-menu-sub').value;
+  const prod = cat === '商品' ? findProductByName(sub) : null;
+  if (!prod || !prod.stockItemId) { el.style.display = 'none'; return; }
+  const qty = parseInt(document.getElementById('inp-qty').value) || 1;
+  const left = getStockQty(prod.stockItemId);
+  const inCart = cart.filter(c => c.stockItemId === prod.stockItemId).reduce((s, c) => s + (c.qty || 1) * (c.stockPer || 1), 0);
+  const use = qty * (prod.stockPer || 1);
+  const after = left - inCart - use;
+  el.style.display = 'block';
+  el.style.color = after < 0 ? '#c0392b' : 'var(--green)';
+  el.textContent = `在庫：${stockItemName(prod.stockItemId)} 残り${left}個` +
+    (inCart ? `（カート分 −${inCart}）` : '') + ` → 会計で −${use}個（残り${after}個）`;
+}
+
+function renderStockSelects() {
+  const opts = stockItems.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+  const sel = document.getElementById('stock-item-sel');
+  if (sel) {
+    const v = sel.value;
+    sel.innerHTML = opts || '<option value="">（品目を追加してください）</option>';
+    if (v && stockItems.some(s => s.id === v)) sel.value = v;
+  }
+  const psel = document.getElementById('new-product-stock');
+  if (psel) {
+    const v = psel.value;
+    psel.innerHTML = '<option value="">連動しない</option>' + opts;
+    psel.value = stockItems.some(s => s.id === v) ? v : '';
+  }
+  renderProductList();
+}
+
+function setStockType(t) {
+  stockType = t;
+  ['make', 'out', 'adjust'].forEach(k =>
+    document.getElementById('stock-btn-' + k).classList.toggle('active', k === t));
+  const help = {
+    make:   '作ってパックした個数を入れてください',
+    out:    '試食・ロス・自家用など、売上以外で減った個数を入れてください',
+    adjust: '数え直した「実際の個数」を入れると、その数に合わせます'
+  };
+  document.getElementById('stock-type-help').textContent = help[t];
+  document.getElementById('stock-qty-label').textContent = t === 'adjust' ? '実際の個数' : '個数';
+}
+
+async function addStockLog() {
+  const itemId = document.getElementById('stock-item-sel').value;
+  const date   = document.getElementById('stock-date').value;
+  const raw    = document.getElementById('stock-qty').value;
+  const n      = parseInt(raw);
+  const memo   = document.getElementById('stock-memo').value.trim();
+  if (!itemId) { alert('品目を選んでください'); return; }
+  if (!date)   { alert('日付を入力してください'); return; }
+  if (raw === '' || isNaN(n) || n < 0 || (stockType !== 'adjust' && n === 0)) { alert('個数を入力してください'); return; }
+  if (!stockLogsCol) { alert('Firebase に接続されていません'); return; }
+
+  let change = n, type = stockType;
+  if (stockType === 'out') { change = -n; }
+  if (stockType === 'adjust') {
+    change = n - getStockQty(itemId);
+    if (change === 0) { showToast('在庫は ' + n + '個 のままです'); return; }
+  }
+  const btn = document.getElementById('btn-stock-save');
+  btn.disabled = true;
+  try {
+    await stockLogsCol.add({ itemId, change, type, date, memo, timestamp: Date.now() });
+    document.getElementById('stock-qty').value = '';
+    document.getElementById('stock-memo').value = '';
+    showToast('記録しました ✓');
+  } catch(e) {
+    showToast('保存に失敗しました');
+    console.error(e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteStockLog(id) {
+  if (!confirm('この在庫記録を削除しますか？')) return;
+  try {
+    await stockLogsCol.doc(id).delete();
+    showToast('削除しました');
+  } catch(e) {
+    showToast('削除に失敗しました');
+  }
+}
+
+async function addStockItem() {
+  const name  = document.getElementById('new-stock-name').value.trim();
+  const pack  = Math.max(1, parseInt(document.getElementById('new-stock-pack').value) || 1);
+  const alertAt = Math.max(0, parseInt(document.getElementById('new-stock-alert').value) || 0);
+  if (!name) { alert('品目名を入力してください'); return; }
+  if (!stockItemsCol) { alert('Firebase に接続されていません'); return; }
+  try {
+    await stockItemsCol.add({ name, packSize: pack, alertAt, timestamp: Date.now() });
+    document.getElementById('new-stock-name').value = '';
+    showToast('品目を追加しました ✓');
+  } catch(e) {
+    showToast('追加に失敗しました');
+    console.error(e);
+  }
+}
+
+async function deleteStockItem(id) {
+  const linked = (menuData['商品'] || []).filter(p => p.stockItemId === id);
+  if (!confirm(`「${stockItemName(id)}」を削除しますか？` +
+    (linked.length ? `\n連動している商品（${linked.map(p => p.name).join('、')}）は連動なしになります。` : '') +
+    '\n※ これまでの在庫記録は残ります')) return;
+  try {
+    const batch = db.batch();
+    batch.delete(stockItemsCol.doc(id));
+    linked.forEach(p => batch.update(productsCol.doc(p.id), {
+      stockItemId: firebase.firestore.FieldValue.delete(),
+      stockPer: firebase.firestore.FieldValue.delete()
+    }));
+    await batch.commit();
+    showToast('削除しました');
+  } catch(e) {
+    showToast('削除に失敗しました');
+    console.error(e);
+  }
+}
+
+async function updateProductStockLink(productId) {
+  const itemId = document.getElementById('link-item-' + productId).value;
+  const per = Math.max(1, parseInt(document.getElementById('link-per-' + productId).value) || 1);
+  try {
+    if (itemId) {
+      await productsCol.doc(productId).update({ stockItemId: itemId, stockPer: per });
+    } else {
+      await productsCol.doc(productId).update({
+        stockItemId: firebase.firestore.FieldValue.delete(),
+        stockPer: firebase.firestore.FieldValue.delete()
+      });
+    }
+    showToast('連動を保存しました ✓');
+  } catch(e) {
+    showToast('保存に失敗しました');
+    console.error(e);
+  }
+}
+
+function changeStockMonth(d) {
+  stockMonth.setMonth(stockMonth.getMonth() + d);
+  renderStock();
+}
+
+function renderStock() {
+  // いまの在庫
+  const sumEl = document.getElementById('stock-summary');
+  if (!stockItems.length) {
+    sumEl.innerHTML = '<div class="empty-msg">在庫品目がまだありません。下の「在庫品目を追加」から登録してください</div>';
+  } else {
+    sumEl.innerHTML = stockItems.map(s => {
+      const q = getStockQty(s.id);
+      const low = q <= (s.alertAt || 0);
+      const pt = packText(q, s.packSize);
+      return `<div class="stock-item">
+        <div>
+          <div class="stock-name">${s.name}</div>
+          <div class="stock-sub">${pt}${low ? (pt ? '　' : '') + '<span style="color:#c0392b;">⚠ 少なくなっています</span>' : ''}</div>
+        </div>
+        <div class="stock-qty ${low ? 'low' : ''}">${q}<small>個</small></div>
+      </div>`;
+    }).join('');
+  }
+
+  // 履歴（月別）
+  document.getElementById('stock-month-label').textContent =
+    stockMonth.getFullYear() + '年' + (stockMonth.getMonth() + 1) + '月';
+  const y = stockMonth.getFullYear(), m = stockMonth.getMonth();
+  const monthLogs = stockLogs.filter(l => {
+    const d = new Date(l.date + 'T00:00:00');
+    return d.getFullYear() === y && d.getMonth() === m;
+  }).sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.timestamp - a.timestamp));
+  const listEl = document.getElementById('stock-log-list');
+  const typeLabel = { make: '仕込み', out: '減らす', adjust: '棚卸し', sale: '売上' };
+  if (!monthLogs.length) {
+    listEl.innerHTML = '<div class="empty-msg">この月の記録はありません</div>';
+  } else {
+    const made = {}, sold = {};
+    monthLogs.forEach(l => {
+      if (l.type === 'make') made[l.itemId] = (made[l.itemId] || 0) + l.change;
+      if (l.type === 'sale') sold[l.itemId] = (sold[l.itemId] || 0) - l.change;
+    });
+    const ids = [...new Set([...Object.keys(made), ...Object.keys(sold)])];
+    const monthSum = ids.length ? `<div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.7;">` +
+      ids.map(id => `${stockItemName(id)}：仕込み ${made[id] || 0}個 ／ 売上 ${sold[id] || 0}個`).join('<br>') + `</div>` : '';
+    listEl.innerHTML = monthSum + monthLogs.map(l => {
+      const d = new Date(l.date + 'T00:00:00');
+      const isIn = l.change > 0;
+      return `<div class="petty-entry">
+        <div class="petty-entry-date">${(d.getMonth() + 1) + '/' + d.getDate()}</div>
+        <div class="petty-entry-memo">
+          <span style="font-size:10px;padding:1px 6px;border-radius:4px;background:${l.type === 'sale' ? 'var(--accent-light)' : 'var(--green-light)'};color:${l.type === 'sale' ? 'var(--accent)' : 'var(--green)'};">${typeLabel[l.type] || l.type}</span>
+          ${stockItemName(l.itemId)}${l.memo ? '<br><span style="font-size:11px;color:var(--muted);">' + l.memo + '</span>' : ''}
+        </div>
+        <div class="petty-entry-amount ${isIn ? 'in' : 'out'}">${isIn ? '+' : '−'}${Math.abs(l.change)}個</div>
+        ${l.type === 'sale'
+          ? '<span style="width:24px;"></span>'
+          : `<button class="petty-entry-delete" onclick="deleteStockLog('${l.id}')">×</button>`}
+      </div>`;
+    }).join('');
+  }
+
+  // 商品との連動
+  const linkEl = document.getElementById('stock-link-list');
+  const prods = menuData['商品'] || [];
+  if (!prods.length) {
+    linkEl.innerHTML = '<div class="empty-msg">商品がまだ登録されていません</div>';
+  } else if (!stockItems.length) {
+    linkEl.innerHTML = '<div class="empty-msg">先に在庫品目を追加してください</div>';
+  } else {
+    linkEl.innerHTML = prods.map(p => `
+      <div class="stock-link-row">
+        <div style="margin-bottom:6px;">${p.name}　<span style="color:var(--muted);font-family:'DM Mono',monospace;">${fmt(p.price)}</span></div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="link-item-${p.id}" style="flex:1;" onchange="updateProductStockLink('${p.id}')">
+            <option value="">連動しない</option>
+            ${stockItems.map(s => `<option value="${s.id}" ${p.stockItemId === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
+          </select>
+          <span style="font-size:12px;color:var(--muted);white-space:nowrap;">1つで −</span>
+          <input id="link-per-${p.id}" type="number" min="1" value="${p.stockPer || 1}" style="width:56px;text-align:center;" onchange="updateProductStockLink('${p.id}')">
+          <span style="font-size:12px;color:var(--muted);">個</span>
+        </div>
+      </div>`).join('');
+  }
+
+  // 品目の管理（削除）
+  document.getElementById('stock-item-manage').innerHTML = stockItems.length
+    ? '<div style="font-size:11px;color:var(--muted);margin-bottom:4px;">登録済みの品目</div>' +
+      stockItems.map(s => `<div class="product-item"><span style="flex:1;">${s.name}</span>
+        <span style="font-size:11px;color:var(--muted);">1箱${s.packSize || 1}個・${s.alertAt || 0}個以下でお知らせ</span>
+        <button class="product-delete" onclick="deleteStockItem('${s.id}')">×</button></div>`).join('')
+    : '';
 }
 
 function exportCSV(mode) {
